@@ -1,0 +1,161 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<title>NEON DRIFT — Endless Racing</title>
+<style>
+  :root { --cyan:#48f5ff; --violet:#b67cff; --gold:#ffcf4d; --pink:#ff4f7b; --ink:#070914; }
+  * { box-sizing:border-box; margin:0; padding:0; -webkit-tap-highlight-color:transparent; }
+  html, body { width:100%; height:100%; overflow:hidden; background:var(--ink); color:#fff; font-family:Inter,-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif; touch-action:none; }
+  canvas { position:fixed; inset:0; width:100%; height:100%; display:block; }
+  .hud { position:fixed; inset:0; z-index:5; pointer-events:none; padding:max(18px,env(safe-area-inset-top)) 18px 18px; display:flex; justify-content:space-between; align-items:flex-start; }
+  .panel { background:rgba(9,11,28,.76); border:1px solid rgba(72,245,255,.24); border-radius:14px; padding:9px 12px; backdrop-filter:blur(10px); }
+  .score { font-size:11px; color:#9eacd1; letter-spacing:.14em; text-transform:uppercase; }
+  .score b { display:block; margin-top:2px; color:#fff; font-size:24px; letter-spacing:.02em; }
+  .best { text-align:right; }
+  .menu { position:fixed; z-index:10; inset:0; display:grid; place-items:center; padding:20px; background:radial-gradient(circle at 50% 40%,rgba(72,245,255,.14),transparent 38%),rgba(7,9,20,.84); }
+  .menu.hidden { display:none; }
+  .card { width:min(420px,100%); text-align:center; background:rgba(12,16,38,.94); border:1px solid rgba(182,124,255,.38); border-radius:24px; padding:32px 24px; box-shadow:0 24px 80px rgba(0,0,0,.55); }
+  .tag { display:inline-block; color:var(--cyan); border:1px solid rgba(72,245,255,.32); background:rgba(72,245,255,.08); border-radius:999px; padding:6px 10px; font-size:10px; font-weight:900; letter-spacing:.16em; }
+  h1 { margin:14px 0 8px; font-size:clamp(38px,10vw,64px); line-height:.92; letter-spacing:-.06em; background:linear-gradient(135deg,#fff 15%,var(--cyan),var(--violet)); -webkit-background-clip:text; background-clip:text; color:transparent; }
+  .card p { color:#aebbd7; line-height:1.5; font-size:14px; margin:0 auto 20px; max-width:320px; }
+  button { border:none; border-radius:13px; padding:13px 18px; font:900 13px inherit; letter-spacing:.1em; text-transform:uppercase; cursor:pointer; }
+  .play { color:#070914; background:linear-gradient(135deg,var(--cyan),var(--violet)); box-shadow:0 12px 34px rgba(72,245,255,.22); }
+  .controls { margin-top:16px; color:#7f8dab; font-size:11px; }
+  .controls b { color:#fff; }
+</style>
+</head>
+<body>
+<canvas id="game"></canvas>
+<div class="hud">
+  <div class="panel"><div class="score">Distance <b id="score">0</b></div></div>
+  <div class="panel best"><div class="score">Best <b id="best">0</b></div></div>
+</div>
+<div class="menu" id="menu">
+  <div class="card">
+    <div class="tag">ENDLESS RACER</div>
+    <h1>NEON<br>DRIFT</h1>
+    <p>Dodge the traffic and collect cyan energy shards. The highway gets faster the farther you go.</p>
+    <button class="play" id="play">Start Run</button>
+    <div class="controls"><b>A / D</b> or <b>← / →</b> · Swipe on mobile</div>
+  </div>
+</div>
+<script>
+(() => {
+  const canvas = document.getElementById('game');
+  const ctx = canvas.getContext('2d');
+  const menu = document.getElementById('menu');
+  const scoreEl = document.getElementById('score');
+  const bestEl = document.getElementById('best');
+  const playEl = document.getElementById('play');
+  let w=0,h=0,dpr=1,active=false,frame=0,last=0,distance=0,speed=5;
+  let best=Number(localStorage.getItem('neon_drift_best')||0);
+  bestEl.textContent=best;
+
+  function resize(){
+    dpr=Math.min(window.devicePixelRatio||1,2);
+    w=innerWidth; h=innerHeight;
+    canvas.width=w*dpr; canvas.height=h*dpr;
+    ctx.setTransform(dpr,0,0,dpr,0,0);
+  }
+  addEventListener('resize',resize); resize();
+
+  const road={x:0,width:0,lanes:3};
+  function layout(){ road.width=Math.min(w*.72,520); road.x=(w-road.width)/2; }
+  layout(); addEventListener('resize',layout);
+  const player={lane:1,x:0,y:0,w:42,h:68};
+  let traffic=[],shards=[];
+
+  function laneX(lane){ return road.x+(lane+.5)*(road.width/road.lanes); }
+  function reset(){
+    traffic=[]; shards=[]; distance=0; speed=5; frame=0; player.lane=1;
+    player.x=laneX(1); player.y=h-120;
+  }
+  function start(){ reset(); active=true; menu.classList.add('hidden'); last=performance.now(); requestAnimationFrame(loop); }
+  playEl.onclick=start;
+
+  function move(dir){
+    if(!active) return;
+    player.lane=Math.max(0,Math.min(2,player.lane+dir));
+  }
+  addEventListener('keydown',e=>{
+    if(e.key==='ArrowLeft'||e.key.toLowerCase()==='a') move(-1);
+    if(e.key==='ArrowRight'||e.key.toLowerCase()==='d') move(1);
+    if(!active&&(e.key==='Enter'||e.key===' ')) start();
+  });
+  let touchX=null;
+  addEventListener('touchstart',e=>{touchX=e.touches[0].clientX;},{passive:true});
+  addEventListener('touchend',e=>{
+    if(touchX===null)return;
+    const dx=e.changedTouches[0].clientX-touchX;
+    if(Math.abs(dx)>25) move(dx>0?1:-1);
+    touchX=null;
+  },{passive:true});
+
+  function spawn(){
+    if(frame%85===0){
+      const lane=Math.floor(Math.random()*3);
+      traffic.push({lane,x:laneX(lane),y:-100,w:44,h:70,color:Math.random()<.5?'#ff4f7b':'#ffcf4d'});
+    }
+    if(frame%150===40){
+      const lane=Math.floor(Math.random()*3);
+      shards.push({lane,x:laneX(lane),y:-50,r:8,spin:0});
+    }
+  }
+  function intersects(a,b,pad=8){ return Math.abs(a.x-b.x)<(a.w+b.w)/2-pad && Math.abs(a.y-b.y)<(a.h+b.h)/2-pad; }
+
+  function end(){
+    active=false;
+    if(Math.floor(distance)>best){best=Math.floor(distance);localStorage.setItem('neon_drift_best',best);}
+    bestEl.textContent=best;
+    playEl.textContent='Run Again';
+    menu.querySelector('p').textContent=`Run complete: ${Math.floor(distance)} meters. Chase your best score!`;
+    menu.classList.remove('hidden');
+  }
+
+  function loop(now){
+    if(!active)return;
+    const dt=Math.min((now-last)/16.67,2); last=now; frame++;
+    distance+=speed*.16*dt; speed=Math.min(13,5+distance/700);
+    scoreEl.textContent=Math.floor(distance);
+    spawn();
+    player.x+=(laneX(player.lane)-player.x)*.22*dt;
+    player.y=h-120;
+
+    ctx.fillStyle='#090b1d'; ctx.fillRect(0,0,w,h);
+    ctx.strokeStyle='rgba(182,124,255,.12)';
+    for(let i=-1;i<20;i++){const y=((i*90+frame*speed*dt)%180)-90;ctx.beginPath();ctx.moveTo(road.x,y);ctx.lineTo(road.x-road.width*.8,h);ctx.stroke();}
+
+    ctx.fillStyle='#11152d'; ctx.fillRect(road.x,0,road.width,h);
+    ctx.strokeStyle='rgba(72,245,255,.18)'; ctx.lineWidth=3;
+    ctx.beginPath();ctx.moveTo(road.x,0);ctx.lineTo(road.x,h);ctx.moveTo(road.x+road.width,0);ctx.lineTo(road.x+road.width,h);ctx.stroke();
+    ctx.lineWidth=2;ctx.setLineDash([24,28]);ctx.lineDashOffset=-frame*speed;
+    for(let l=1;l<3;l++){ctx.beginPath();ctx.moveTo(road.x+road.width*l/3,0);ctx.lineTo(road.x+road.width*l/3,h);ctx.stroke();}
+    ctx.setLineDash([]);
+
+    traffic.forEach(c=>{c.y+=speed*dt*1.7;c.x+= (laneX(c.lane)-c.x)*.08*dt;
+      ctx.shadowBlur=18;ctx.shadowColor=c.color;ctx.fillStyle=c.color;ctx.beginPath();ctx.roundRect(c.x-c.w/2,c.y-c.h/2,c.w,c.h,8);ctx.fill();ctx.shadowBlur=0;
+      ctx.fillStyle='rgba(255,255,255,.72)';ctx.fillRect(c.x-14,c.y-c.h/2+8,10,4);ctx.fillRect(c.x+4,c.y-c.h/2+8,10,4);
+    });
+    traffic=traffic.filter(c=>c.y<h+100);
+
+    shards.forEach(s=>{s.y+=speed*dt*1.55;s.spin+=.12*dt;s.x+=(laneX(s.lane)-s.x)*.1*dt;
+      ctx.save();ctx.translate(s.x,s.y);ctx.rotate(s.spin);ctx.shadowBlur=16;ctx.shadowColor='#48f5ff';ctx.fillStyle='#48f5ff';ctx.beginPath();ctx.moveTo(0,-10);ctx.lineTo(7,0);ctx.lineTo(0,10);ctx.lineTo(-7,0);ctx.closePath();ctx.fill();ctx.restore();ctx.shadowBlur=0;
+    });
+    shards=shards.filter(s=>s.y<h+40);
+
+    ctx.shadowBlur=22;ctx.shadowColor='#48f5ff';ctx.fillStyle='#48f5ff';ctx.beginPath();ctx.moveTo(player.x,player.y-32);ctx.lineTo(player.x+25,player.y+34);ctx.lineTo(player.x,player.y+22);ctx.lineTo(player.x-25,player.y+34);ctx.closePath();ctx.fill();ctx.shadowBlur=0;
+    ctx.fillStyle='#fff';ctx.fillRect(player.x-5,player.y+4,10,24);
+
+    if(traffic.some(c=>intersects(player,c))){end();return;}
+    for(let i=shards.length-1;i>=0;i--){
+      if(Math.abs(player.x-shards[i].x)<28&&Math.abs(player.y-shards[i].y)<48){distance+=25;shards.splice(i,1);}
+    }
+    requestAnimationFrame(loop);
+  }
+  ctx.fillStyle='#090b1d';ctx.fillRect(0,0,w,h);
+})();
+</script>
+</body>
+</html>
